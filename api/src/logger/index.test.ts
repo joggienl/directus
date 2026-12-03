@@ -1,102 +1,92 @@
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
 import { REDACTED_TEXT } from '@directus/utils';
-import type { RequestHandler } from 'express';
-import type { HttpLogger } from 'pino-http';
+import express from 'express';
 import { afterEach, expect, test, vi } from 'vitest';
-import { useBus } from '../bus/index.js';
 import { resetEnv, setEnv } from '../test-utils/env.js';
-import { _cache, createExpressLogger } from './index.js';
+import { createExpressLogger } from './index.js';
 
 vi.mock('@directus/env', async () => {
 	const { mockUseEnv } = await import('../test-utils/env.js');
-
-	return mockUseEnv({
-		LOG_STYLE: 'raw',
-		LOG_LEVEL: 'silent',
-		WEBSOCKETS_LOGS_ENABLED: true,
-		WEBSOCKETS_LOGS_STYLE: 'raw',
-	});
+	return mockUseEnv({ LOG_LEVEL: 'info', WEBSOCKETS_LOGS_ENABLED: false });
 });
-
-vi.mock('../bus/index.js', () => ({
-	useBus: vi.fn().mockReturnValue({ publish: vi.fn() }),
-}));
 
 afterEach(() => {
-	_cache.httpLogsStream?.destroy();
-	_cache.httpLogsStream = undefined;
 	resetEnv();
-	vi.clearAllMocks();
+	vi.restoreAllMocks();
 });
 
-test.each(['shared', 'frozen'])('Redacts HTTP logs without modifying %s headers or query data', (kind) => {
-	const middleware = createExpressLogger() as RequestHandler & Pick<HttpLogger, 'logger'>;
-	const authorization = 'Bearer test-authorization';
-	const cookie = 'request-cookie=test-request-cookie';
-	const setCookie = ['first=test-first-cookie', 'second=test-second-cookie'];
-	const accessToken = 'test-query-token';
-	const url = `/test?access_token=${accessToken}&limit=1`;
-	const reqHeaders = { authorization, cookie };
-	const resHeaders = { 'set-cookie': setCookie, 'x-test': 'visible' };
-	const query = { access_token: accessToken, limit: '1' };
+test.each(['raw', 'pretty'])('Redacts HTTP logs in %s mode without changing the response', async (style) => {
+	setEnv({ LOG_STYLE: style });
 
-	if (kind === 'frozen') {
-		Object.freeze(reqHeaders);
-		Object.freeze(resHeaders);
-		Object.freeze(query);
-	}
+	const app = express();
+	const authorization = 'Bearer fixture-authorization';
+	const cookie = 'request-cookie=fixture-request-cookie';
+	const setCookie = 'response-cookie=fixture-response-cookie';
+	const accessToken = 'fixture-query-token';
+	const route = '/test';
+	const query = `access_token=${accessToken}&limit=1`;
+	const redactedUrl = `${route}?access_token=${REDACTED_TEXT}&limit=1`;
 
-	middleware.logger.info({
-		req: { method: 'GET', url, headers: reqHeaders, query },
-		res: { statusCode: 200, headersSent: true, getHeaders: () => resHeaders },
+	app.use(createExpressLogger());
+
+	app.get(route, (req, res) => {
+		req.log.info('Handling request');
+		res.setHeader('Set-Cookie', setCookie).setHeader('X-Test', 'visible').sendStatus(200);
 	});
 
-	const publish = vi.mocked(useBus().publish);
-
-	expect(publish).toHaveBeenCalledExactlyOnceWith('logs', expect.any(String));
-
-	const payload = publish.mock.calls[0]![1] as string;
-
-	expect(JSON.parse(payload)).toMatchObject({
-		log: {
-			req: {
-				headers: { authorization: REDACTED_TEXT, cookie: REDACTED_TEXT },
-				query: { access_token: REDACTED_TEXT, limit: '1' },
-				url: `/test?access_token=${REDACTED_TEXT}&limit=1`,
-			},
-			res: { statusCode: 200, headers: { 'set-cookie': REDACTED_TEXT, 'x-test': 'visible' } },
-		},
-	});
-
-	expect(reqHeaders).toEqual({ authorization, cookie });
-
-	expect(resHeaders).toEqual({
-		'set-cookie': ['first=test-first-cookie', 'second=test-second-cookie'],
-		'x-test': 'visible',
-	});
-
-	expect(query).toEqual({ access_token: accessToken, limit: '1' });
-});
-
-test('Redacts query data when pretty logging an HTTP request without a response', () => {
-	setEnv({ LOG_STYLE: 'pretty', LOG_LEVEL: 'info', WEBSOCKETS_LOGS_ENABLED: false });
-
-	const middleware = createExpressLogger() as RequestHandler & Pick<HttpLogger, 'logger'>;
-	const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-	const accessToken = 'test-pretty-query-token';
-	let output: string;
+	const server = app.listen(0, '127.0.0.1');
 
 	try {
-		middleware.logger.info(
-			{ req: { method: 'GET', url: `/test?access_token=${accessToken}`, query: { access_token: accessToken } } },
-			'Handling request',
-		);
+		await once(server, 'listening');
 
-		output = write.mock.calls.map(([chunk]) => String(chunk)).join('');
+		const { port } = server.address() as AddressInfo;
+		const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+
+		const response = await fetch(`http://127.0.0.1:${port}${route}?${query}`, {
+			headers: { authorization, cookie, 'x-test': 'visible' },
+		});
+
+		await response.text();
+
+		expect(response.status).toBe(200);
+		expect(response.headers.getSetCookie()).toEqual([setCookie]);
+		expect(response.headers.get('x-test')).toBe('visible');
+
+		const output = write.mock.calls.map(([chunk]) => String(chunk)).join('');
+
+		expect(output).toContain('Handling request');
+		expect(output).toContain(redactedUrl);
+		expect(output).not.toContain(accessToken);
+		expect(output).not.toContain(authorization);
+		expect(output).not.toContain(cookie);
+		expect(output).not.toContain(setCookie);
+
+		if (style === 'raw') {
+			const logs = output
+				.trim()
+				.split('\n')
+				.map((line) => JSON.parse(line));
+
+			const requestLog = logs.find(({ msg }) => msg === 'Handling request');
+
+			const responseLog = logs.find(({ res }) => res);
+
+			expect(requestLog).toMatchObject({
+				req: {
+					url: redactedUrl,
+					headers: { authorization: REDACTED_TEXT, cookie: REDACTED_TEXT, 'x-test': 'visible' },
+					query: { access_token: REDACTED_TEXT, limit: '1' },
+				},
+			});
+
+			expect(responseLog).toMatchObject({
+				res: { statusCode: 200, headers: { 'set-cookie': REDACTED_TEXT, 'x-test': 'visible' } },
+			});
+		} else {
+			expect(output).toContain(`GET ${redactedUrl}`);
+		}
 	} finally {
-		write.mockRestore();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
 	}
-
-	expect(output).toContain('Handling request');
-	expect(output).toContain(REDACTED_TEXT);
-	expect(output).not.toContain(accessToken);
 });

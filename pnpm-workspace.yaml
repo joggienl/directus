@@ -306,8 +306,8 @@ catalog:
   papaparse: 5.5.3
   pg: 8.16.3
   pinia: 2.3.1
-  pino: 9.14.0
-  pino-http: 10.5.0
+  pino: 10.4.0
+  pino-http: 11.0.0
   pino-http-print: 3.1.0
   pino-pretty: 13.1.2
   pm2: 7.1.2

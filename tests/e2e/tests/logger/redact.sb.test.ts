@@ -98,6 +98,11 @@ for (const mode of ['cookie', 'session'] as const) {
 
 		expect(response.status).toBe(200);
 
+		const refreshedCookie = cookieHeader(response);
+
+		expect(refreshedCookie).not.toBe('');
+		expect(refreshedCookie).not.toContain('--redacted--');
+
 		const log = (await next((line) => line.includes('set-cookie')))!;
 
 		expect(log).toContain('"cookie":"--redacted--"');
