@@ -254,7 +254,7 @@ catalog:
   html-entities: 2.6.0
   icc: 3.0.0
   inquirer: 12.11.0
-  ioredis: 5.8.2
+  ioredis: 6.1.1
   ip-matching: 2.4.2
   isolated-vm: 7.0.1
   ipaddr.js: 2.4.0
