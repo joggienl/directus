@@ -235,6 +235,7 @@ export class KvRedis implements Kv {
 		const pipeline = this.redis.pipeline();
 
 		for await (const keys of keysStream) {
+			if (keys.length === 0) continue;
 			pipeline.unlink(keys);
 		}
 

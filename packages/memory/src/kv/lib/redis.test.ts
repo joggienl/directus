@@ -349,11 +349,16 @@ describe('setMax', () => {
 });
 
 describe('clear', () => {
-	test('Uses stream for iterating over keys, unlinks them in a pipeline', async () => {
+	test('Unlinks non-empty batches in a pipeline and continues past empty batches', async () => {
+		const firstBatch = [`${mockNamespace}:first-key`];
+		const secondBatch = [`${mockNamespace}:second-key`];
+
 		kv['redis'].scanStream = vi.fn().mockReturnValue({
 			async *[Symbol.asyncIterator]() {
-				yield [mockKey];
-				yield [mockKey];
+				yield firstBatch;
+				yield [];
+				yield secondBatch;
+				yield [];
 			},
 		});
 
@@ -369,7 +374,7 @@ describe('clear', () => {
 
 		expect(kv['redis'].pipeline).toHaveBeenCalledOnce();
 		expect(withNamespace).toHaveBeenCalledWith('*', mockNamespace);
-		expect(unlinkFn).toHaveBeenCalledTimes(2); // See the mocked key chunks from `scanStream`
+		expect(unlinkFn.mock.calls).toEqual([[firstBatch], [secondBatch]]);
 		expect(execFn).toHaveBeenCalledOnce();
 	});
 });
