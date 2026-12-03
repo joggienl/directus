@@ -3,7 +3,7 @@ import { useEnv } from '@directus/env';
 import { REDACTED_TEXT, toArray } from '@directus/utils';
 import type { Request, RequestHandler } from 'express';
 import { merge } from 'lodash-es';
-import { type Logger, type LoggerOptions, pino } from 'pino';
+import pino, { type Logger, type LoggerOptions } from 'pino';
 import { type AutoLoggingOptions, pinoHttp, stdSerializers } from 'pino-http';
 import { httpPrintFactory } from 'pino-http-print';
 import { build as pinoPretty } from 'pino-pretty';
@@ -127,29 +127,10 @@ export const createExpressLogger = () => {
 	const httpLoggerOptions: LoggerOptions = {
 		level: env.LOG_LEVEL || 'info',
 		redact: {
-			paths: ['req.headers.authorization', 'req.headers.cookie'],
+			paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]', 'req.query.access_token'],
 			censor: REDACTED_TEXT,
 		},
 	};
-
-	if (env.LOG_STYLE === 'raw' || env.WEBSOCKETS_LOGS_ENABLED) {
-		httpLoggerOptions.redact = {
-			paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers', 'req.query.access_token'],
-			censor: (value, pathParts) => {
-				const path = pathParts.join('.');
-
-				if (path === 'res.headers') {
-					if ('set-cookie' in value) {
-						value['set-cookie'] = REDACTED_TEXT;
-					}
-
-					return value;
-				}
-
-				return REDACTED_TEXT;
-			},
-		};
-	}
 
 	// Expose custom log levels into formatter function
 	if (loggerEnvConfig['levels']) {
